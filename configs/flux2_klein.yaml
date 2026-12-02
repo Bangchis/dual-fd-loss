@@ -1,0 +1,75 @@
+# FLUX.2 [klein] base 4B (multi-step) -> one-step student with LoRA.
+# NOT yet run with the real weights; see "Status" in the README.
+
+encoder:
+  name: timm:vit_large_patch14_dinov2.lvd142m
+  input_size: 224
+  chunk_size: 8
+
+projection:
+  mode: pca_whiten
+  k: 256
+
+loss:
+  type: dual_fd            # dual_fd | closed_form_fd  (run both, same everything else)
+  dual:
+    critic_lr: 0.03
+    max_rel_step: 0.05
+    eig_clip: null         # try 2-4 if the student collapses early; it slows convergence
+  closed_form:
+    ema_decay: 0.999
+    shrinkage: 0.0
+
+generator:
+  type: flux2_klein
+  chunk_size: 2            # samples per generator backward pass
+  decode_chunk_size: 1     # samples per VAE decode (forward and backward)
+  flux2_klein:
+    model_id: black-forest-labs/FLUX.2-klein-base-4B
+    height: 512
+    width: 512
+    num_steps: 1
+    weights_dtype: bf16
+    lora_rank: 64
+    lora_alpha: 64
+    lora_target_modules:   # attention projections of the double- and single-stream blocks
+      - to_q
+      - to_k
+      - to_v
+      - to_out.0
+      - add_q_proj
+      - add_k_proj
+      - add_v_proj
+      - to_add_out
+      - to_qkv_mlp_proj
+    gradient_checkpointing: true
+    max_sequence_length: 512
+    text_encoder_device: same
+    teacher_steps: 50
+    teacher_guidance_scale: 4.0
+
+data:
+  prompts_file: data/prompts.txt
+  reference_stats: outputs/flux2_klein/reference/stats_dinov2.pt
+
+train:
+  output_dir: outputs/flux2_klein/dual_fd
+  steps: 3000
+  batch_size: 8
+  stat_refresh_batch: 0
+  warm_start_samples: 256
+  lr: 1.0e-5
+  warmup_steps: 100
+  grad_clip: 1.0
+  autocast: bf16
+  log_every: 10
+  eval_every: 200
+  save_every: 1000
+
+eval:
+  num_fixed: 16
+  fd_samples: 512
+  heldout_encoder:
+    name: timm:vit_large_patch14_clip_224.openai
+    chunk_size: 8
+  heldout_reference_stats: outputs/flux2_klein/reference/stats_clip.pt

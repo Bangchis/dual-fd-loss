@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dualfd"
+version = "0.1.0"
+description = "Dual-form Fréchet loss for few-step generator post-training (experimental)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.2",
+    "numpy",
+    "omegaconf>=2.3",
+    "pillow",
+]
+
+[project.optional-dependencies]
+encoders = ["timm>=1.0"]
+# Needs a diffusers version that ships Flux2KleinPipeline; developed against diffusers 0.43.0.
+flux = ["diffusers", "transformers", "peft", "accelerate", "timm>=1.0"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["dualfd*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

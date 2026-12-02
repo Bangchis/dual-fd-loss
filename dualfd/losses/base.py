@@ -1,0 +1,67 @@
+"""Common interface of the feature-distribution losses.
+
+Both losses in this package have the same shape:
+
+    update(feats)   accumulate information about the generated distribution
+                    (no gradient);
+    forward(feats)  per-sample regression  0.5 * |x - sg(target(x))|^2,  where
+                    x is the projected feature and target(x) is where that
+                    sample should move so that the generated distribution
+                    matches the real one.
+
+For the Fréchet distance the target is the Gaussian optimal-transport image of
+x. The gradient of this loss w.r.t. the features is exactly one half of the
+gradient of the Fréchet distance (see tests/test_losses.py).
+"""
+from __future__ import annotations
+
+import torch
+import torch.nn as nn
+
+from ..projection import Projector
+from ..stats import frechet_distance, moments
+
+
+class DistributionLoss(nn.Module):
+    def __init__(self, projector: Projector, normalize: bool, normalize_eps: float):
+        super().__init__()
+        self.projector = projector
+        self.normalize = normalize
+        self.normalize_eps = normalize_eps
+
+    # ------------------------------------------------------------------ API
+    @torch.no_grad()
+    def update(self, feats: torch.Tensor) -> None:
+        """Feed a batch of generated features (any batch size, no gradient)."""
+        self._update(self.projector(feats.detach()).double())
+
+    @torch.no_grad()
+    def warm_start(self, feats: torch.Tensor, batch_size: int) -> None:
+        """Initialise from a population of generated features."""
+        for chunk in feats.split(batch_size):
+            self.update(chunk)
+
+    def forward(self, feats: torch.Tensor) -> torch.Tensor:
+        x = self.projector(feats)
+        target = self._targets(x.detach().double()).to(x.dtype)
+        loss = 0.5 * (x - target).pow(2).sum(-1).mean()
+        if self.normalize:
+            loss = loss / (loss.detach() + self.normalize_eps)
+        return loss
+
+    @torch.no_grad()
+    def working_fd(self, feats: torch.Tensor) -> float:
+        """Fréchet distance to the real statistics in the working space (for logging)."""
+        mean, cov = moments(self.projector(feats))
+        zero = torch.zeros_like(mean)
+        return frechet_distance(mean, cov, zero, self.projector.sigma_real.to(cov.device))
+
+    def metrics(self) -> dict[str, float]:
+        return {}
+
+    # ------------------------------------------------------------ to override
+    def _update(self, x: torch.Tensor) -> None:
+        raise NotImplementedError
+
+    def _targets(self, x: torch.Tensor) -> torch.Tensor:
+        raise NotImplementedError

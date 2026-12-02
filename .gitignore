@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/
+.env
+
+# experiment artefacts
+outputs/
+wandb/
+*.pt
+*.safetensors
+*.ckpt
+
+# local data (keep only the example prompt list)
+data/*
+!data/prompts.example.txt

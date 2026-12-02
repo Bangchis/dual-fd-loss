@@ -1,0 +1,46 @@
+# Synthetic CPU experiment: an MLP generator, features = the raw output vectors.
+# Run it through scripts/toy_experiment.py, which also creates the reference statistics.
+
+encoder:
+  name: identity
+  chunk_size: 64
+
+projection:
+  mode: pca_whiten
+  k: 32
+
+loss:
+  type: dual_fd            # dual_fd | closed_form_fd
+  dual:
+    eig_clip: null
+  closed_form:
+    ema_decay: 0.99        # 0.999 is too slow for a few thousand toy steps
+
+generator:
+  type: toy
+  chunk_size: 64
+  decode_chunk_size: 64
+  toy:
+    noise_dim: 16
+    data_dim: 32
+    hidden_dim: 128
+    num_layers: 3
+
+data:
+  reference_stats: outputs/toy/reference_stats.pt
+
+train:
+  output_dir: outputs/toy/dual_fd
+  device: cpu
+  steps: 3000
+  batch_size: 16
+  lr: 1.0e-3
+  warmup_steps: 50
+  grad_clip: null
+  log_every: 500
+  eval_every: 500
+  save_every: 3000
+
+eval:
+  num_fixed: 256
+  fd_samples: 4096
