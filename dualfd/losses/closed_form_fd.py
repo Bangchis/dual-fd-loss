@@ -41,7 +41,10 @@ class ClosedFormFDLoss(DistributionLoss):
 
     @torch.no_grad()
     def warm_start(self, feats: torch.Tensor, batch_size: int) -> None:
-        mean, cov = moments(self.projector(feats.detach()))
+        x = self.projector(feats.detach())
+        if self.higher_order is not None:
+            self.higher_order.update(x)
+        mean, cov = moments(x)
         self.mean.copy_(mean)
         self.second.copy_(cov + torch.outer(mean, mean))
         self.num_updates.fill_(1)
@@ -67,4 +70,8 @@ class ClosedFormFDLoss(DistributionLoss):
 
     def metrics(self) -> dict[str, float]:
         eigvals = torch.linalg.eigvalsh(self.transport)
-        return {"transport/eig_min": eigvals.min().item(), "transport/eig_max": eigvals.max().item()}
+        return {
+            "transport/eig_min": eigvals.min().item(),
+            "transport/eig_max": eigvals.max().item(),
+            **super().metrics(),
+        }

@@ -101,4 +101,5 @@ class DualFDLoss(DistributionLoss):
             "critic/eig_max": eigvals.max().item(),
             "critic/b_norm": self.b.norm().item(),
             "critic/clipped_step_frac": self.num_clipped_steps.item() / max(self.num_updates.item(), 1),
+            **super().metrics(),
         }

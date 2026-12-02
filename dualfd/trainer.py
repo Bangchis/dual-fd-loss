@@ -13,7 +13,9 @@ from .config import save_config
 from .data import PromptSource
 from .encoders import build_encoder
 from .generators import Cond, build_generator
+from .io import load_features
 from .losses import build_loss
+from .metrics import hermite_moment_errors, sliced_wasserstein
 from .monitor import JsonlLogger, color_stats, diversity_stats, is_image_batch, save_image_grid
 from .projection import Projector
 from .staged import backward_through_generator, chunks, forward_no_grad, make_autocast, vjp
@@ -38,7 +40,16 @@ class Trainer:
         projector = Projector(
             self.reference["mu"], self.reference["sigma"], cfg.projection.mode, cfg.projection.k, cfg.projection.eps
         )
-        self.loss = build_loss(cfg.loss, projector).to(self.device)
+        # Reference features (optional): needed for higher-order matching and sample-based metrics.
+        self.reference_points: Optional[torch.Tensor] = None
+        reference_features = None
+        if cfg.data.reference_features is not None:
+            data = load_features(cfg.data.reference_features)
+            if data["encoder"] != self.encoder.name:
+                warnings.warn(f"reference features use encoder {data['encoder']!r}, not {self.encoder.name!r}")
+            reference_features = data["features"]
+            self.reference_points = projector(reference_features)  # in the working space, on CPU
+        self.loss = build_loss(cfg.loss, projector, reference_features).to(self.device)
 
         self.heldout_encoder = None
         if cfg.eval.heldout_encoder is not None:
@@ -168,12 +179,15 @@ class Trainer:
         rng = torch.Generator().manual_seed(cfg.train.seed + 2)
         train_moments: Optional[RunningMoments] = None
         heldout_moments: Optional[RunningMoments] = None
+        points = []  # generated features in the working space, for the sample-based metrics
         for s in chunks(cfg.eval.fd_samples, cfg.train.batch_size):
             n = s.stop - s.start
             cond = self.generator.encode_prompts(self.prompts.fixed(n, offset=cfg.eval.num_fixed + s.start))
             _, outputs, feats = self._forward(self.generator.sample_noise(n, self.device, rng), cond)
             train_moments = train_moments or RunningMoments(feats.shape[1])
             train_moments.update(feats)
+            if self.reference_points is not None:
+                points.append(self.loss.projector(feats).cpu())
             if self.heldout_encoder is not None:
                 with self.autocast():
                     held = torch.cat(
@@ -196,6 +210,24 @@ class Trainer:
                 heldout_moments.mean(), heldout_moments.cov(),
                 self.heldout_reference["mu"], self.heldout_reference["sigma"],
             )
+        if self.reference_points is not None:
+            metrics.update(self._sample_metrics(torch.cat(points)))
+        return metrics
+
+    def _sample_metrics(self, generated: torch.Tensor) -> Dict[str, float]:
+        """Metrics that see beyond two moments, on directions not used for training."""
+        cfg = self.cfg
+        ho = cfg.loss.higher_order
+        seed = ho.seed + 1  # never the training directions
+        metrics = {
+            "sample/sliced_wasserstein": sliced_wasserstein(
+                generated, self.reference_points, cfg.eval.num_metric_directions, seed
+            )
+        }
+        errors = hermite_moment_errors(
+            generated, self.reference_points, list(ho.orders), cfg.eval.num_metric_directions, ho.clip, seed
+        )
+        metrics.update({f"sample/moment_err_order{n}": value for n, value in errors.items()})
         return metrics
 
     # --------------------------------------------------------- checkpoints

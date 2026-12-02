@@ -19,6 +19,8 @@ loss:
   closed_form:
     ema_decay: 0.999
     shrinkage: 0.0
+  higher_order:
+    enabled: false         # optional 3rd/4th-moment term; needs data.reference_features
 
 generator:
   type: flux2_klein
@@ -51,6 +53,7 @@ generator:
 data:
   prompts_file: data/prompts.txt
   reference_stats: outputs/flux2_klein/reference/stats_dinov2.pt
+  reference_features: outputs/flux2_klein/reference/feats_dinov2.pt
 
 train:
   output_dir: outputs/flux2_klein/dual_fd

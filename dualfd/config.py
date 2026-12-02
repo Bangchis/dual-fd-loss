@@ -48,6 +48,20 @@ class ClosedFormConfig:
 
 
 @dataclass
+class HigherOrderConfig:
+    """Optional matching of moments of order >= 3 (see dualfd/losses/higher_order.py)."""
+
+    enabled: bool = False
+    orders: List[int] = field(default_factory=lambda: [3, 4])
+    weight: float = 1.0
+    num_random_directions: int = 256  # in addition to the k principal axes
+    clip: float = 5.0  # projections are clamped to [-clip, clip]
+    ema_decay: float = 0.99
+    start_after_updates: int = 0  # let the Fréchet part work alone for this many updates
+    seed: int = 0
+
+
+@dataclass
 class LossConfig:
     type: str = "dual_fd"  # dual_fd | closed_form_fd
     normalize: bool = False  # divide the loss by its detached value (as FD-loss does)
@@ -55,6 +69,7 @@ class LossConfig:
     lagged: bool = False  # true: score the batch with statistics from before it was added
     dual: DualConfig = field(default_factory=DualConfig)
     closed_form: ClosedFormConfig = field(default_factory=ClosedFormConfig)
+    higher_order: HigherOrderConfig = field(default_factory=HigherOrderConfig)
 
 
 @dataclass
@@ -100,6 +115,9 @@ class DataConfig:
     prompts_file: Optional[str] = None
     # Statistics (mu, sigma) of reference features under `encoder`, see scripts/compute_stats.py.
     reference_stats: str = MISSING
+    # Reference feature file (scripts/extract_features.py). Needed for loss.higher_order and for
+    # the sample-based evaluation metrics; statistics alone are not enough for those.
+    reference_features: Optional[str] = None
 
 
 @dataclass
@@ -132,6 +150,8 @@ class EvalConfig:
     num_fixed: int = 16
     # Samples for Fréchet-distance estimates; 0 disables them.
     fd_samples: int = 0
+    # Random directions for the sample-based metrics (sliced Wasserstein, held-out moment errors).
+    num_metric_directions: int = 256
     # Optional encoder NOT used for training, with its own reference statistics.
     heldout_encoder: Optional[EncoderConfig] = None
     heldout_reference_stats: Optional[str] = None

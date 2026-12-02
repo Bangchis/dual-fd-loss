@@ -15,6 +15,11 @@ loss:
     eig_clip: null
   closed_form:
     ema_decay: 0.99        # 0.999 is too slow for a few thousand toy steps
+  higher_order:
+    enabled: false         # switched by scripts/toy_experiment.py --higher-order
+    orders: [3, 4]
+    weight: 1.0
+    num_random_directions: 256
 
 generator:
   type: toy
@@ -28,6 +33,7 @@ generator:
 
 data:
   reference_stats: outputs/toy/reference_stats.pt
+  reference_features: outputs/toy/reference_features.pt
 
 train:
   output_dir: outputs/toy/dual_fd

@@ -21,10 +21,12 @@ TOY_CONFIG = str(ROOT / "configs" / "toy.yaml")
 def toy_cfg(tmp_path, **overrides):
     cfg = load_config(TOY_CONFIG)
     target = toy_target_samples(20_000, cfg.generator.toy.data_dim, seed=0)
-    stats_path = tmp_path / "reference_stats.pt"
+    stats_path, features_path = tmp_path / "reference_stats.pt", tmp_path / "reference_features.pt"
     save_stats(stats_path, *moments(target), n=len(target), encoder="identity")
+    save_features(features_path, target, "identity", "toy")
     dotlist = [
         f"data.reference_stats={stats_path}",
+        f"data.reference_features={features_path}",
         f"train.output_dir={tmp_path / 'run'}",
         "train.steps=3000", "train.eval_every=3000", "train.log_every=3000", "train.save_every=3000",
         "eval.num_fixed=64", "eval.fd_samples=2048",
@@ -68,6 +70,15 @@ def test_stat_refresh_and_warm_start_run(tmp_path):
                                "loss.lagged": True})
     metrics = Trainer(cfg, echo=False).fit()
     assert all(v == v for v in metrics.values())  # no NaN
+
+
+def test_training_with_higher_order_term_reports_sample_metrics(tmp_path):
+    cfg = toy_cfg(tmp_path, **{"train.steps": 200, "train.eval_every": 200, "train.save_every": 200,
+                               "loss.higher_order.enabled": True, "loss.higher_order.num_random_directions": 32})
+    metrics = Trainer(cfg, echo=False).fit()
+    for key in ("sample/sliced_wasserstein", "sample/moment_err_order3", "sample/moment_err_order4",
+                "higher_order/tracked_err_order3"):
+        assert key in metrics and metrics[key] == metrics[key]
 
 
 def test_check_critic_script(tmp_path):

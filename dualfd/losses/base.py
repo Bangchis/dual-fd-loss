@@ -18,8 +18,11 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
+from typing import Optional
+
 from ..projection import Projector
 from ..stats import frechet_distance, moments
+from .higher_order import HermiteMomentMatcher
 
 
 class DistributionLoss(nn.Module):
@@ -28,12 +31,24 @@ class DistributionLoss(nn.Module):
         self.projector = projector
         self.normalize = normalize
         self.normalize_eps = normalize_eps
+        self.higher_order: Optional[HermiteMomentMatcher] = None
+        self.higher_order_weight = 0.0
+        self.higher_order_start = 0
+
+    def add_higher_order(self, matcher: HermiteMomentMatcher, weight: float, start_after_updates: int) -> None:
+        """Add a term matching moments of order >= 3 on top of the Fréchet part."""
+        self.higher_order = matcher
+        self.higher_order_weight = weight
+        self.higher_order_start = start_after_updates
 
     # ------------------------------------------------------------------ API
     @torch.no_grad()
     def update(self, feats: torch.Tensor) -> None:
         """Feed a batch of generated features (any batch size, no gradient)."""
-        self._update(self.projector(feats.detach()).double())
+        x = self.projector(feats.detach()).double()
+        self._update(x)
+        if self.higher_order is not None:
+            self.higher_order.update(x)
 
     @torch.no_grad()
     def warm_start(self, feats: torch.Tensor, batch_size: int) -> None:
@@ -47,6 +62,8 @@ class DistributionLoss(nn.Module):
         loss = 0.5 * (x - target).pow(2).sum(-1).mean()
         if self.normalize:
             loss = loss / (loss.detach() + self.normalize_eps)
+        if self.higher_order is not None and self.higher_order.num_updates.item() > self.higher_order_start:
+            loss = loss + self.higher_order_weight * self.higher_order.loss(x)
         return loss
 
     @torch.no_grad()
@@ -57,7 +74,7 @@ class DistributionLoss(nn.Module):
         return frechet_distance(mean, cov, zero, self.projector.sigma_real.to(cov.device))
 
     def metrics(self) -> dict[str, float]:
-        return {}
+        return {} if self.higher_order is None else self.higher_order.metrics()
 
     # ------------------------------------------------------------ to override
     def _update(self, x: torch.Tensor) -> None:
