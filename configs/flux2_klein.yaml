@@ -71,6 +71,7 @@ train:
 
 eval:
   num_fixed: 16
+  fixed_prompt_repeats: 4  # 4 prompts x 4 seeds: one prompt per row of the image grid
   fd_samples: 512
   heldout_encoder:
     name: timm:vit_large_patch14_clip_224.openai

@@ -16,7 +16,14 @@ from .generators import Cond, build_generator
 from .io import load_features
 from .losses import build_loss
 from .metrics import hermite_moment_errors, sliced_wasserstein
-from .monitor import JsonlLogger, color_stats, diversity_stats, is_image_batch, save_image_grid
+from .monitor import (
+    JsonlLogger,
+    color_stats,
+    diversity_stats,
+    is_image_batch,
+    save_image_grid,
+    within_group_stats,
+)
 from .projection import Projector
 from .staged import backward_through_generator, chunks, forward_no_grad, make_autocast, vjp
 from .stats import RunningMoments, frechet_distance, load_stats
@@ -72,7 +79,13 @@ class Trainer:
         self.prompts = PromptSource(cfg.data.prompts_file, cfg.train.seed)
         fixed_rng = torch.Generator().manual_seed(cfg.train.seed + 1)
         self.fixed_noise = self.generator.sample_noise(cfg.eval.num_fixed, self.device, fixed_rng)
-        self.fixed_cond = self.generator.encode_prompts(self.prompts.fixed(cfg.eval.num_fixed))
+        repeats = cfg.eval.fixed_prompt_repeats
+        if repeats < 1 or cfg.eval.num_fixed % repeats:
+            raise ValueError("eval.num_fixed must be a positive multiple of eval.fixed_prompt_repeats")
+        distinct = self.prompts.fixed(cfg.eval.num_fixed // repeats)
+        fixed_prompts = None if distinct is None else [p for p in distinct for _ in range(repeats)]
+        self.fixed_cond = self.generator.encode_prompts(fixed_prompts)
+        self.measure_within_prompt = repeats > 1 and fixed_prompts is not None
 
         self.train_log = JsonlLogger(self.out, "train", echo)
         self.eval_log = JsonlLogger(self.out, "eval", echo)
@@ -156,9 +169,19 @@ class Trainer:
         }
 
     def warm_start(self) -> None:
-        num = self.cfg.train.warm_start_samples
-        if num > 0:
-            self.loss.warm_start(self._sample_features(num), self.cfg.train.batch_size)
+        """Initialise the statistics / critic before the first generator update."""
+        cfg = self.cfg.train
+        if cfg.warm_start_features is not None:
+            data = load_features(cfg.warm_start_features)
+            if data["encoder"] != self.encoder.name:
+                raise ValueError(f"{cfg.warm_start_features} uses encoder {data['encoder']!r}, not {self.encoder.name!r}")
+            feats = data["features"].to(self.device)
+            rng = torch.Generator().manual_seed(cfg.seed)
+            for _ in range(cfg.warm_start_epochs):
+                order = torch.randperm(feats.shape[0], generator=rng).to(self.device)
+                self.loss.warm_start(feats[order], cfg.batch_size)
+        elif cfg.warm_start_samples > 0:
+            self.loss.warm_start(self._sample_features(cfg.warm_start_samples), cfg.batch_size)
 
     # ---------------------------------------------------------- evaluation
     @torch.no_grad()
@@ -166,6 +189,8 @@ class Trainer:
         metrics: Dict[str, float] = {}
         _, outputs, feats = self._forward(self.fixed_noise, self.fixed_cond)
         metrics.update(diversity_stats(feats))
+        if self.measure_within_prompt:
+            metrics.update(within_group_stats(feats, self.cfg.eval.fixed_prompt_repeats))
         if is_image_batch(outputs):
             metrics.update(color_stats(outputs))
             save_image_grid(outputs, self.out / "samples" / f"step_{self.step:07d}.png")

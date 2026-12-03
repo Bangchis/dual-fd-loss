@@ -81,6 +81,38 @@ def test_training_with_higher_order_term_reports_sample_metrics(tmp_path):
         assert key in metrics and metrics[key] == metrics[key]
 
 
+def test_warm_start_from_cached_features_prepares_the_critic(tmp_path):
+    cfg = toy_cfg(tmp_path)
+    cold = Trainer(cfg, echo=False)
+    student = cold._sample_features(2000)
+    save_features(tmp_path / "student_init.pt", student, "identity", "student")
+
+    warm_cfg = OmegaConf.merge(cfg, {"train": {"warm_start_features": str(tmp_path / "student_init.pt"),
+                                               "warm_start_epochs": 4}})
+    warm = Trainer(warm_cfg, echo=False)
+    warm.warm_start()
+    assert warm.loss.num_updates.item() == 4 * 2000 // cfg.train.batch_size
+
+    def fd_after_map(trainer):
+        x = trainer.loss.projector(student).double()
+        return trainer.loss.working_fd_of_points(trainer.loss._targets(x))
+
+    assert fd_after_map(warm) < 0.5 * fd_after_map(cold)  # cold critic is the identity map
+
+
+def test_fixed_prompt_repeats_reports_within_prompt_diversity(tmp_path):
+    prompts = tmp_path / "prompts.txt"
+    prompts.write_text("\n".join(f"prompt {i}" for i in range(40)), encoding="utf-8")
+    cfg = toy_cfg(tmp_path, **{"train.steps": 5, "train.eval_every": 5, "train.save_every": 5,
+                               "data.prompts_file": str(prompts), "eval.num_fixed": 64,
+                               "eval.fixed_prompt_repeats": 8})
+    trainer = Trainer(cfg, echo=False)
+    assert trainer.measure_within_prompt
+    assert "diversity/within_prompt_dist" in trainer.fit()
+    with pytest.raises(ValueError):
+        Trainer(OmegaConf.merge(cfg, {"eval": {"fixed_prompt_repeats": 5}}), echo=False)
+
+
 def test_check_critic_script(tmp_path):
     cfg = toy_cfg(tmp_path)
     OmegaConf.save(cfg, tmp_path / "cfg.yaml")

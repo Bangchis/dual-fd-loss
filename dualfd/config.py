@@ -131,6 +131,10 @@ class TrainConfig:
     stat_refresh_batch: int = 0
     # Generated samples used to initialise the statistics / critic before training.
     warm_start_samples: int = 0
+    # Alternatively, initialise from a cached feature file of the student at initialisation
+    # (scripts/extract_features.py --source student): no generation needed. Takes precedence.
+    warm_start_features: Optional[str] = None
+    warm_start_epochs: int = 1  # passes over that file (each pass = len / batch_size critic updates)
     lr: float = 1e-5
     lr_schedule: str = "constant"  # constant | cosine
     warmup_steps: int = 100
@@ -148,6 +152,10 @@ class TrainConfig:
 class EvalConfig:
     # Fixed (prompt, seed) pairs regenerated at every evaluation: image grid + colour statistics.
     num_fixed: int = 16
+    # > 1: every fixed prompt is generated with this many different seeds (num_fixed must be a
+    # multiple of it), which gives a within-prompt diversity number and, in the image grid, one
+    # prompt per row when num_fixed = repeats^2.
+    fixed_prompt_repeats: int = 1
     # Samples for Fréchet-distance estimates; 0 disables them.
     fd_samples: int = 0
     # Random directions for the sample-based metrics (sliced Wasserstein, held-out moment errors).

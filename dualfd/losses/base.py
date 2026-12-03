@@ -69,7 +69,12 @@ class DistributionLoss(nn.Module):
     @torch.no_grad()
     def working_fd(self, feats: torch.Tensor) -> float:
         """Fréchet distance to the real statistics in the working space (for logging)."""
-        mean, cov = moments(self.projector(feats))
+        return self.working_fd_of_points(self.projector(feats))
+
+    @torch.no_grad()
+    def working_fd_of_points(self, x: torch.Tensor) -> float:
+        """Same, for points that are already in the working space."""
+        mean, cov = moments(x)
         zero = torch.zeros_like(mean)
         return frechet_distance(mean, cov, zero, self.projector.sigma_real.to(cov.device))
 

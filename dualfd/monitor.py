@@ -48,6 +48,18 @@ def diversity_stats(feats: torch.Tensor) -> Dict[str, float]:
     return {"diversity/mean_pairwise_dist": (dists.sum() / max(n * (n - 1), 1)).item()}
 
 
+def within_group_stats(feats: torch.Tensor, group_size: int) -> Dict[str, float]:
+    """Mean pairwise feature distance inside consecutive groups of ``group_size`` samples.
+
+    With the fixed set laid out as [prompt 1 x seeds, prompt 2 x seeds, ...] this is the
+    within-prompt diversity: it goes to 0 when the generator ignores the noise for a prompt.
+    """
+    groups = feats.float().view(-1, group_size, feats.shape[-1])
+    dists = torch.cdist(groups, groups)  # (num_groups, group_size, group_size)
+    pairs = group_size * (group_size - 1)
+    return {"diversity/within_prompt_dist": (dists.sum(dim=(1, 2)) / pairs).mean().item()}
+
+
 def save_image_grid(images: torch.Tensor, path: str | Path) -> None:
     """Save a (B, 3, H, W) batch in [0, 1] as one PNG grid."""
     from PIL import Image

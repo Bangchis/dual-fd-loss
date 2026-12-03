@@ -50,7 +50,7 @@ prompt-conditional critic is not implemented.
 ```bash
 pip install -e ".[dev]"            # losses, toy experiment, tests
 pip install -e ".[flux,dev]"       # + diffusers / peft / timm for FLUX.2 klein
-pytest                             # 37 tests, about a minute on CPU
+pytest                             # 45 tests, about a minute on CPU
 ```
 
 ## Layout
@@ -68,9 +68,10 @@ dualfd/
   generators/       toy.py (MLP), flux2_klein.py (diffusers + LoRA), base.py (interface)
   staged.py         staged backward pass (generator / decoder / encoder graphs never coexist)
   trainer.py        training loop, evaluation, checkpoints
-  monitor.py        colour statistics, image grids, JSONL logs
+  monitor.py        colour statistics, diversity (overall and within prompt), image grids, JSONL logs
 scripts/            command-line entry points (see below)
 tests/              unit and end-to-end tests
+docs/               flux2_klein_4xH100.md: step-by-step runbook for 4 GPUs and how the critic works (Vietnamese)
 ```
 
 ## Quick check on a synthetic problem (CPU)
@@ -168,8 +169,10 @@ student with LoRA. Put your prompts, one per line, in `data/prompts.txt`
 CFG=configs/flux2_klein.yaml
 REF=outputs/flux2_klein/reference
 
-# a. reference images from the multi-step teacher (with guidance)
+# a. reference images from the multi-step teacher (with guidance). Image i uses prompt i and its own
+#    seed, so the work can be split across GPUs with --start; rerunning skips images that exist.
 python scripts/sample_teacher.py --config $CFG --num 5000 --out-dir $REF/images
+#    e.g. on GPU 1 of 4:  CUDA_VISIBLE_DEVICES=1 python scripts/sample_teacher.py ... --start 1250 --num 1250
 
 # b. features and statistics, training encoder and held-out encoder
 python scripts/extract_features.py --config $CFG --source folder --images-dir $REF/images --out $REF/feats_dinov2.pt
@@ -191,9 +194,17 @@ the exact closed-form map. Healthy: `critic_finite: True` and `fd_after_dual_cri
 ### Step 1 — train, with the baseline next to it
 
 ```bash
-python scripts/train.py --config $CFG
-python scripts/train.py --config $CFG loss.type=closed_form_fd train.output_dir=outputs/flux2_klein/closed_form_fd
+WARM=train.warm_start_features=outputs/flux2_klein/student_init/feats_dinov2.pt
+python scripts/train.py --config $CFG $WARM
+python scripts/train.py --config $CFG $WARM loss.type=closed_form_fd train.output_dir=outputs/flux2_klein/closed_form_fd
 ```
+
+`train.warm_start_features` initialises the critic (or the baseline's statistics) from the features
+cached in step 0c instead of generating new samples. Training uses one GPU per process;
+[docs/flux2_klein_4xH100.md](docs/flux2_klein_4xH100.md) lays out four parallel arms for a 4-GPU machine.
+The fixed evaluation set is 4 prompts × 4 seeds (`eval.fixed_prompt_repeats`): one prompt per row of
+the image grid, and `diversity/within_prompt_dist` in `eval.jsonl` drops towards 0 if the student
+starts ignoring the noise for a prompt.
 
 Any config value can be overridden as `key=value`. Each run directory contains:
 
@@ -225,6 +236,8 @@ What to look at, comparing the two runs:
 | `train.batch_size` | samples per update (gradient is exact for this batch, whatever the chunk sizes) |
 | `train.stat_refresh_batch` | extra no-gradient samples per step, only for the statistics / critic |
 | `train.warm_start_samples` | samples used to initialise the statistics / critic before step 1 |
+| `train.warm_start_features`, `warm_start_epochs` | same, from a cached student feature file (takes precedence; no generation) |
+| `eval.num_fixed`, `eval.fixed_prompt_repeats` | fixed monitoring set: number of images and seeds per prompt |
 | `generator.chunk_size`, `decode_chunk_size`, `encoder.chunk_size` | memory vs speed; do not change the result |
 | `generator.flux2_klein.num_steps` | sampling steps of the student (start from 4 if 1 is too far) |
 
@@ -246,13 +259,15 @@ Tested (CPU, `pytest`):
 * the higher-order term: Hermite normalisation, that it detects skewness, that following its gradient
   reduces held-out moment errors;
 * the FLUX.2 klein adapter with tiny random components: an `n`-step student reproduces the diffusers
-  pipeline run for `n` steps without guidance, gradients reach the LoRA weights, teacher sampling ignores LoRA.
+  pipeline run for `n` steps without guidance, gradients reach the LoRA weights, teacher sampling ignores LoRA;
+* the documented FLUX workflow script by script (sharded `sample_teacher.py`, `extract_features.py`,
+  `compute_stats.py`, `check_critic.py`, `train.py` for both losses) on a tiny randomly initialised
+  pipeline saved to disk, including the text encoder and tokenizer path. This checks the plumbing, not
+  the numbers.
 
 Not tested:
 
 * anything with the real FLUX.2 klein weights, a real encoder's pretrained weights, a GPU, or mixed precision;
-* `sample_teacher.py` (needs the real model); `extract_features.py` was only smoke-run with a randomly
-  initialised encoder on random images and with the toy generator;
 * memory use and speed.
 
 Not implemented: prompt-conditional critic, a learned non-quadratic critic, multi-GPU training,
